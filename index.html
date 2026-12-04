@@ -284,21 +284,21 @@ function distance(a, b) {
 // 6. GESTURE DETECTION
 // =================================
 
+
 function detectGesture(landmarks) {
 
     const palm = landmarks[9];
 
-    const fingers = [
-        [8, 6],
-        [12, 10],
-        [16, 14],
-        [20, 18]
-    ];
+    const fingers = {
+        index: [8, 6],
+        middle: [12, 10],
+        ring: [16, 14],
+        pinky: [20, 18]
+    };
 
-    let extended = 0;
-    let curled = 0;
+    const states = {};
 
-    for (const [tip, joint] of fingers) {
+    for (const [name, [tip, joint]] of Object.entries(fingers)) {
 
         const tipDistance = distance(
             landmarks[tip],
@@ -310,19 +310,42 @@ function detectGesture(landmarks) {
             palm
         );
 
-        if (tipDistance > jointDistance * 1.15) {
-            extended++;
-        } else {
-            curled++;
-        }
+        states[name] = tipDistance > jointDistance * 1.15;
     }
 
-    if (extended >= 3) return "open";
+    // Only index finger extended
+    if (
+        states.index &&
+        !states.middle &&
+        !states.ring &&
+        !states.pinky
+    ) {
+        return "index";
+    }
 
-    if (curled >= 3) return "fist";
+    // All four fingers curled
+    if (
+        !states.index &&
+        !states.middle &&
+        !states.ring &&
+        !states.pinky
+    ) {
+        return "fist";
+    }
+
+    // Open palm
+    if (
+        states.index &&
+        states.middle &&
+        states.ring &&
+        states.pinky
+    ) {
+        return "open";
+    }
 
     return "transition";
 }
+
 
 
 // =================================
@@ -512,5 +535,4 @@ startButton.addEventListener("click", async () => {
 </script>
 
 </body>
-  </html>
-  
+</html>
