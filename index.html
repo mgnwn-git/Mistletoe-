@@ -1,0 +1,627 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Air Touch V2</title>
+
+<style>
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+}
+
+#camera {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+}
+
+#particles {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+#startScreen {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    z-index: 10;
+}
+
+#startButton {
+    padding: 14px 28px;
+    color: white;
+    background: rgba(255,255,255,.1);
+    border: 1px solid rgba(255,255,255,.5);
+    border-radius: 40px;
+    font-size: 13px;
+    letter-spacing: 2px;
+}
+
+.hidden {
+    display: none !important;
+}
+</style>
+</head>
+
+<body>
+
+<video id="camera" autoplay playsinline muted></video>
+<canvas id="particles"></canvas>
+
+<div id="startScreen">
+    <button id="startButton">START EXPERIENCE</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+<script>
+
+// ======================================
+// 1. INITIALIZATION
+// ======================================
+
+const video = document.getElementById("camera");
+const canvas = document.getElementById("particles");
+const ctx = canvas.getContext("2d");
+
+let width, height;
+
+function resizeCanvas() {
+
+    width = window.innerWidth;
+    height = window.innerHeight;
+
+    canvas.width = width * devicePixelRatio;
+    canvas.height = height * devicePixelRatio;
+
+    ctx.setTransform(
+        devicePixelRatio, 0,
+        0, devicePixelRatio, 0, 0
+    );
+}
+
+resizeCanvas();
+
+window.addEventListener("resize", resizeCanvas);
+
+
+// ======================================
+// 2. PARTICLE STORAGE
+// ======================================
+
+let particles = [];
+
+let glowSources = [];
+
+const MAX_PARTICLES = 1600;
+
+// Separate emission timer for each hand
+let emissionTimers = [0, 0];
+
+
+// ======================================
+// 3. PARTICLE ENGINE
+// ======================================
+
+class Particle {
+
+    constructor(x, y, type) {
+
+        this.x = x;
+        this.y = y;
+        this.type = type;
+
+        const angle = Math.random() * Math.PI * 2;
+
+        if (type === "snow") {
+
+            const speed = Math.random() * 2.5 + 0.5;
+
+            this.vx = Math.cos(angle) * speed;
+            this.vy = Math.abs(Math.sin(angle)) * speed + 0.5;
+
+            this.gravity = 0.018;
+
+            this.size = Math.random() * 3 + 1;
+
+            this.decay = 0.003 + Math.random() * 0.004;
+
+        } else {
+
+            const speed = Math.random() * 5 + 1;
+
+            this.vx = Math.cos(angle) * speed;
+            this.vy = Math.sin(angle) * speed;
+
+            this.gravity = -0.008;
+
+            this.size = Math.random() * 3 + 1;
+
+            this.decay = 0.012 + Math.random() * 0.01;
+        }
+
+        this.life = 1;
+
+        this.twinkle = Math.random() * 6;
+    }
+
+
+    update() {
+
+        this.x += this.vx;
+        this.y += this.vy;
+
+        this.vx *= this.type === "snow" ? 0.995 : 0.975;
+        this.vy *= 0.99;
+
+        this.vy += this.gravity;
+
+        this.twinkle += 0.08;
+
+        this.life -= this.decay;
+    }
+
+
+    draw() {
+
+        const alpha = Math.max(0, this.life);
+
+        ctx.save();
+
+        ctx.globalAlpha = alpha;
+
+        if (this.type === "snow") {
+
+            ctx.fillStyle = "#eaf7ff";
+
+            ctx.shadowBlur = 12;
+            ctx.shadowColor = "#b9e8ff";
+
+        } else {
+
+            const pulse = 0.7 +
+                Math.sin(this.twinkle) * 0.3;
+
+            ctx.fillStyle = "#d9f4ff";
+
+            ctx.shadowBlur = 22 * pulse;
+            ctx.shadowColor = "#65cfff";
+        }
+
+        ctx.beginPath();
+
+        ctx.arc(
+            this.x,
+            this.y,
+            this.size,
+            0,
+            Math.PI * 2
+        );
+
+        ctx.fill();
+
+        ctx.restore();
+    }
+}
+
+
+// ======================================
+// 4. SNOW PARTICLE GENERATOR
+// ======================================
+
+function createSnow(x, y) {
+
+    for (let i = 0; i < 5; i++) {
+
+        particles.push(
+            new Particle(
+                x + (Math.random() - 0.5) * 45,
+                y + (Math.random() - 0.5) * 35,
+                "snow"
+            )
+        );
+    }
+}
+
+
+// ======================================
+// 5. LIGHT PARTICLE GENERATOR
+// ======================================
+
+function createLight(x, y) {
+
+    for (let i = 0; i < 2; i++) {
+
+        particles.push(
+            new Particle(
+                x + (Math.random() - 0.5) * 8,
+                y + (Math.random() - 0.5) * 8,
+                "light"
+            )
+        );
+    }
+}
+
+
+// ======================================
+// 6. LIGHT GLOW
+// ======================================
+
+function drawGlow(x, y, radius = 55) {
+
+    const glow = ctx.createRadialGradient(
+        x, y, 0,
+        x, y, radius
+    );
+
+    glow.addColorStop(
+        0,
+        "rgba(180,235,255,0.22)"
+    );
+
+    glow.addColorStop(
+        0.35,
+        "rgba(100,200,255,0.10)"
+    );
+
+    glow.addColorStop(
+        1,
+        "rgba(100,200,255,0)"
+    );
+
+    ctx.fillStyle = glow;
+
+    ctx.beginPath();
+
+    ctx.arc(
+        x, y, radius,
+        0, Math.PI * 2
+    );
+
+    ctx.fill();
+}
+
+
+// ======================================
+// 7. FINGER DETECTION
+// ======================================
+
+function isFingerExtended(landmarks, tip, joint) {
+
+    const wrist = landmarks[0];
+
+    const tipDistance = Math.hypot(
+        landmarks[tip].x - wrist.x,
+        landmarks[tip].y - wrist.y
+    );
+
+    const jointDistance = Math.hypot(
+        landmarks[joint].x - wrist.x,
+        landmarks[joint].y - wrist.y
+    );
+
+    return tipDistance > jointDistance * 1.12;
+}
+
+
+// ======================================
+// 8. GESTURE CLASSIFICATION
+// ======================================
+
+function detectGesture(landmarks) {
+
+    const index = isFingerExtended(
+        landmarks, 8, 6
+    );
+
+    const middle = isFingerExtended(
+        landmarks, 12, 10
+    );
+
+    const ring = isFingerExtended(
+        landmarks, 16, 14
+    );
+
+    const pinky = isFingerExtended(
+        landmarks, 20, 18
+    );
+
+    // FIST: all four fingers curled
+    if (
+        !index &&
+        !middle &&
+        !ring &&
+        !pinky
+    ) {
+        return "snow";
+    }
+
+    // LIGHT: only index + middle extended
+    if (
+        index &&
+        middle &&
+        !ring &&
+        !pinky
+    ) {
+        return "light";
+    }
+
+    // Other gestures produce nothing
+    return "none";
+}
+
+
+// ======================================
+// 9. HAND POSITION
+// ======================================
+
+function getPalmPosition(landmarks) {
+
+    const palmPoints = [0, 5, 9, 13, 17];
+
+    let x = 0;
+    let y = 0;
+
+    for (const point of palmPoints) {
+
+        x += landmarks[point].x;
+        y += landmarks[point].y;
+    }
+
+    x /= palmPoints.length;
+    y /= palmPoints.length;
+
+    return {
+        x: (1 - x) * width,
+        y: y * height
+    };
+}
+
+
+function getFingerPosition(landmark) {
+
+    return {
+        x: (1 - landmark.x) * width,
+        y: landmark.y * height
+    };
+}
+
+
+// ======================================
+// 10. MEDIAPIPE HAND TRACKING
+// ======================================
+
+const hands = new Hands({
+
+    locateFile: (file) => {
+
+        return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+    }
+
+});
+
+
+hands.setOptions({
+
+    maxNumHands: 2,
+
+    modelComplexity: 1,
+
+    minDetectionConfidence: 0.7,
+
+    minTrackingConfidence: 0.65
+
+});
+
+
+// ======================================
+// 11. PROCESS BOTH HANDS
+// ======================================
+
+hands.onResults((results) => {
+
+    const now = performance.now();
+
+    const detectedHands =
+        results.multiHandLandmarks || [];
+        
+        glowSources = [];
+
+    // Process each detected hand independently
+    for (
+        let i = 0;
+        i < detectedHands.length;
+        i++
+    ) {
+
+        const landmarks = detectedHands[i];
+
+        const gesture = detectGesture(landmarks);
+
+        const palm = getPalmPosition(landmarks);
+
+
+        // ------------------------------
+        // FIST = SNOW
+        // ------------------------------
+
+        if (gesture === "snow") {
+
+            if (now - emissionTimers[i] > 65) {
+
+                createSnow(
+                    palm.x,
+                    palm.y
+                );
+
+                emissionTimers[i] = now;
+            }
+        }
+
+
+        // ------------------------------
+        // TWO FINGERS = LIGHT
+        // ------------------------------
+
+        if (gesture === "light") {
+
+            const indexTip = getFingerPosition(
+                landmarks[8]
+            );
+
+            const middleTip = getFingerPosition(
+                landmarks[12]
+            );
+
+            if (now - emissionTimers[i] > 35) {
+
+                createLight(
+                    indexTip.x,
+                    indexTip.y
+                );
+
+                createLight(
+                    middleTip.x,
+                    middleTip.y
+                );
+
+                emissionTimers[i] = now;
+            }
+
+            glowSources.push(indexTip);
+            glowSources.push(middleTip);
+        }
+    }
+
+    // No particles are generated for missing hands
+});
+
+
+// ======================================
+// 12. ANIMATION LOOP
+// ======================================
+
+function animate() {
+
+    requestAnimationFrame(animate);
+
+    ctx.clearRect(
+        0, 0,
+        width, height
+    );
+
+    for (
+        let i = particles.length - 1;
+        i >= 0;
+        i--
+    ) {
+
+        const p = particles[i];
+
+        p.update();
+        p.draw();
+
+        if (p.life <= 0) {
+
+            particles.splice(i, 1);
+        }
+    }
+
+    // Safety particle limit
+    if (particles.length > MAX_PARTICLES) {
+
+        particles.splice(
+            0,
+            particles.length - MAX_PARTICLES
+        );
+    }
+}
+
+animate();
+
+
+// ======================================
+// 13. CAMERA START
+// ======================================
+
+document
+.getElementById("startButton")
+.addEventListener("click", async () => {
+
+    try {
+
+        const button =
+            document.getElementById("startButton");
+
+        button.textContent = "LOADING...";
+
+        const stream =
+            await navigator.mediaDevices.getUserMedia({
+
+                video: {
+                    facingMode: "user",
+                    width: { ideal: 1280 },
+                    height: { ideal: 720 }
+                },
+
+                audio: false
+            });
+
+        video.srcObject = stream;
+
+        await video.play();
+
+        const camera = new Camera(video, {
+
+            onFrame: async () => {
+
+                await hands.send({
+                    image: video
+                });
+            },
+
+            width: 1280,
+            height: 720
+        });
+
+        await camera.start();
+
+        document
+        .getElementById("startScreen")
+        .classList.add("hidden");
+
+    } catch (error) {
+
+        console.error(error);
+
+        document.getElementById("startButton")
+        .textContent = "CAMERA ERROR";
+    }
+
+});
+
+</script>
+
+</body>
+</html>
